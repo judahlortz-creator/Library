@@ -1,6 +1,3 @@
-Here is your complete, updated `index.html` file with the **ZXing barcode scanner and automated ISBN lookup** fully integrated, clean of any artifacts, and ready to deploy to your GitHub Pages repository:
-
-```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1007,6 +1004,7 @@ Here is your complete, updated `index.html` file with the **ZXing barcode scanne
 
     try {
       let found = false;
+      let coverAdded = false;
       const gRes = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${cleanIsbn}`);
       const gData = await gRes.json();
 
@@ -1018,10 +1016,12 @@ Here is your complete, updated `index.html` file with the **ZXing barcode scanne
         document.getElementById("bookCategory").value = info.categories ? info.categories[0] : "";
         document.getElementById("bookDescription").value = info.description || "";
 
-        if (info.imageLinks && info.imageLinks.thumbnail) {
-          let imageUrl = info.imageLinks.thumbnail.replace("http://", "https://");
-          imageUrl = imageUrl.replace("zoom=1", "zoom=0");
-          await addImageUrlToEditing(imageUrl);
+        if (info.imageLinks) {
+          const rawUrl = info.imageLinks.extraLarge || info.imageLinks.large || info.imageLinks.medium || info.imageLinks.thumbnail || info.imageLinks.smallThumbnail;
+          if (rawUrl) {
+            let imageUrl = rawUrl.replace("http://", "https://").replace("&edge=curl", "");
+            coverAdded = await addImageUrlToEditing(imageUrl);
+          }
         }
         found = true;
       } else {
@@ -1038,11 +1038,14 @@ Here is your complete, updated `index.html` file with the **ZXing barcode scanne
               document.getElementById("bookAuthor").value = authorData.name || "";
             }
           }
-
-          const coverUrl = `https://covers.openlibrary.org/b/isbn/${cleanIsbn}-L.jpg`;
-          await addImageUrlToEditing(coverUrl);
           found = true;
         }
+      }
+
+      // Always try Open Library cover fallback if Google Books had no image or failed CORS
+      if (!coverAdded) {
+        const olCoverUrl = `https://covers.openlibrary.org/b/isbn/${cleanIsbn}-L.jpg?default=false`;
+        await addImageUrlToEditing(olCoverUrl);
       }
 
       if (!found) {
@@ -1058,42 +1061,46 @@ Here is your complete, updated `index.html` file with the **ZXing barcode scanne
     }
   }
 
-  async function addImageUrlToEditing(url) {
-    try {
-      const response = await fetch(url);
-      if (!response.ok) return;
-      const blob = await response.blob();
-      if (blob.size < 1000) return;
-
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        const img = new Image();
-        img.onload = function() {
+  function addImageUrlToEditing(url) {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "Anonymous";
+      img.onload = function() {
+        if (img.naturalWidth < 10 || img.naturalHeight < 10) {
+          resolve(false);
+          return;
+        }
+        try {
           const canvas = document.createElement("canvas");
           canvas.width = 260;
           canvas.height = 330;
           const ctx = canvas.getContext("2d");
-          const scale = Math.min(canvas.width / img.width, canvas.height / img.height);
+          const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(
             img,
-            (canvas.width - img.width * scale) / 2,
-            (canvas.height - img.height * scale) / 2,
-            img.width * scale,
-            img.height * scale
+            (canvas.width - img.naturalWidth * scale) / 2,
+            (canvas.height - img.naturalHeight * scale) / 2,
+            img.naturalWidth * scale,
+            img.naturalHeight * scale
           );
-          
           const compressedDataUrl = canvas.toDataURL("image/jpeg", 0.75);
           currentEditingImages.push(compressedDataUrl);
           renderImageGalleryPreview();
-        };
-        img.src = e.target.result;
+          resolve(true);
+        } catch (err) {
+          console.warn("Canvas CORS export blocked, falling back to direct URL:", err);
+          currentEditingImages.push(url);
+          renderImageGalleryPreview();
+          resolve(true);
+        }
       };
-      reader.readAsDataURL(blob);
-    } catch (e) {
-      console.error("Could not load cover image automatically:", e);
-    }
+      img.onerror = function() {
+        resolve(false);
+      };
+      img.src = url;
+    });
   }
 
   // --- Image Cropping & Multi-Photo Workflow ---
@@ -1385,7 +1392,7 @@ Here is your complete, updated `index.html` file with the **ZXing barcode scanne
   function saveSettings(e) {
     e.preventDefault();
     state.settings.pin = document.getElementById("settingPin").value.trim() || "1984";
-    state.settings.formspressUrl = document.getElementById("settingFormspree").value.trim();
+    state.settings.formspreeUrl = document.getElementById("settingFormspree").value.trim();
     saveSettingsToCloud();
     closeModal("settingsModal");
     alert("Settings saved!");
@@ -1400,5 +1407,3 @@ Here is your complete, updated `index.html` file with the **ZXing barcode scanne
 </script>
 </body>
 </html>
-
-```
