@@ -1,3 +1,6 @@
+Here is your complete, updated `index.html` file with the **ZXing barcode scanner and automated ISBN lookup** fully integrated, clean of any artifacts, and ready to deploy to your GitHub Pages repository:
+
+```html
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -7,6 +10,8 @@
   <!-- Firebase SDKs -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+  <!-- ZXing Library for Barcode Scanning -->
+  <script type="text/javascript" src="https://unpkg.com/@zxing/library@0.19.1/umd/index.min.js"></script>
   <style>
     :root {
       --bg: #f8fafc;
@@ -519,6 +524,23 @@
     <h2 id="bookModalTitle">Add Book</h2>
     <form onsubmit="saveBook(event)">
       <input type="hidden" id="editBookId" />
+      
+      <!-- BARCODE SCANNER SECTION -->
+      <div class="form-group" style="background: var(--surface-alt); padding: 0.85rem; border-radius: 8px; border: 1px dashed var(--border);">
+        <label style="margin-bottom: 0.5rem;">📷 Quick ISBN Barcode Lookup</label>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="primary" onclick="startBarcodeScanner()">Open Camera Scanner</button>
+          <input type="text" id="manualIsbnInput" placeholder="Or type ISBN & hit lookup..." style="flex: 1; min-width: 160px;" />
+          <button type="button" onclick="lookupByISBN(document.getElementById('manualIsbnInput').value)">Fetch Data</button>
+        </div>
+        <!-- Live Camera Viewfinder -->
+        <div id="scannerContainer" style="display: none; margin-top: 0.75rem; position: relative;">
+          <video id="interactiveVideo" style="width: 100%; max-height: 200px; object-fit: cover; border-radius: 6px; background: #000;"></video>
+          <button type="button" class="danger" style="position: absolute; top: 8px; right: 8px; padding: 0.2rem 0.5rem;" onclick="stopBarcodeScanner()">Close Camera</button>
+          <div style="text-align: center; font-size: 0.75rem; color: var(--text-muted); margin-top: 0.25rem;">Point camera at the book's ISBN barcode (EAN-13)</div>
+        </div>
+      </div>
+
       <div class="form-group">
         <label>Book Title *</label>
         <input type="text" id="bookTitle" required />
@@ -606,19 +628,18 @@
 
 <script>
   // ==========================================
-  // TODO: PASTE YOUR FIREBASE CONFIG HERE
+  // FIREBASE CONFIG
   // ==========================================
  
-const firebaseConfig = {
-  apiKey: "AIzaSyDzAhs7szhq2B8uZql1bpmyIb1G1_VdskM",
-  authDomain: "judah-s-library.firebaseapp.com",
-  projectId: "judah-s-library",
-  storageBucket: "judah-s-library.firebasestorage.app",
-  messagingSenderId: "636884875243",
-  appId: "1:636884875243:web:827042231023e82bd4cbae",
-  measurementId: "G-KHBLKQCVNB"
-};
-
+  const firebaseConfig = {
+    apiKey: "AIzaSyDzAhs7szhq2B8uZql1bpmyIb1G1_VdskM",
+    authDomain: "judah-s-library.firebaseapp.com",
+    projectId: "judah-s-library",
+    storageBucket: "judah-s-library.firebasestorage.app",
+    messagingSenderId: "636884875243",
+    appId: "1:636884875243:web:827042231023e82bd4cbae",
+    measurementId: "G-KHBLKQCVNB"
+  };
 
   let db = null;
   let isFirebaseEnabled = false;
@@ -648,15 +669,14 @@ const firebaseConfig = {
   let cropOffsetY = 0;
   let isDragging = false;
   let startX = 0, startY = 0;
+  let codeReader = null;
 
   function initData() {
     if (isFirebaseEnabled) {
-      // 1. Listen to individual book documents in 'books' collection
       db.collection("books").onSnapshot(snapshot => {
         const list = [];
         snapshot.forEach(doc => list.push(doc.data()));
         
-        // Auto-migrate legacy single-document books if 'books' collection is empty
         if (list.length === 0) {
           db.collection("library").doc("books").get().then(legacyDoc => {
             if (legacyDoc.exists && legacyDoc.data().items && legacyDoc.data().items.length > 0) {
@@ -673,7 +693,6 @@ const firebaseConfig = {
         }
       }, err => console.error("Books listener error:", err));
 
-      // 2. Requests
       db.collection("library").doc("requests").onSnapshot(doc => {
         if (doc.exists && doc.data().items) {
           state.requests = doc.data().items;
@@ -682,7 +701,6 @@ const firebaseConfig = {
         }
       });
 
-      // 3. Settings
       db.collection("library").doc("settings").onSnapshot(doc => {
         if (doc.exists && doc.data()) state.settings = doc.data();
       });
@@ -932,6 +950,152 @@ const firebaseConfig = {
     alert("Review posted successfully!");
   }
 
+  // --- Barcode Scanner & ISBN Lookup Workflow ---
+  async function startBarcodeScanner() {
+    const container = document.getElementById("scannerContainer");
+    container.style.display = "block";
+    
+    if (!codeReader) {
+      codeReader = new ZXing.BrowserBarcodeReader();
+    }
+
+    try {
+      const videoInputDevices = await codeReader.listVideoInputDevices();
+      let selectedDeviceId = videoInputDevices[0].deviceId;
+      const backCamera = videoInputDevices.find(device => 
+        device.label.toLowerCase().includes('back') || 
+        device.label.toLowerCase().includes('rear')
+      );
+      if (backCamera) selectedDeviceId = backCamera.deviceId;
+
+      codeReader.decodeFromVideoDevice(selectedDeviceId, 'interactiveVideo', (result, err) => {
+        if (result) {
+          const isbn = result.text;
+          if (isbn.length >= 10) {
+            document.getElementById("manualIsbnInput").value = isbn;
+            stopBarcodeScanner();
+            lookupByISBN(isbn);
+          }
+        }
+      });
+    } catch (err) {
+      console.error("Camera error:", err);
+      alert("Unable to access camera. Please check camera permissions or type the ISBN manually.");
+      container.style.display = "none";
+    }
+  }
+
+  function stopBarcodeScanner() {
+    if (codeReader) {
+      codeReader.reset();
+    }
+    const container = document.getElementById("scannerContainer");
+    if (container) container.style.display = "none";
+  }
+
+  async function lookupByISBN(isbn) {
+    const cleanIsbn = isbn.replace(/[-\s]/g, "").trim();
+    if (!cleanIsbn) {
+      alert("Please enter or scan a valid ISBN.");
+      return;
+    }
+
+    const btn = document.getElementById("saveBookBtn");
+    const originalBtnText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "Fetching book data...";
+
+    try {
+      let found = false;
+      const gRes = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${cleanIsbn}`);
+      const gData = await gRes.json();
+
+      if (gData.items && gData.items.length > 0) {
+        const info = gData.items[0].volumeInfo;
+        document.getElementById("bookTitle").value = info.title || "";
+        document.getElementById("bookAuthor").value = info.authors ? info.authors.join(", ") : "";
+        document.getElementById("bookIsbn").value = cleanIsbn;
+        document.getElementById("bookCategory").value = info.categories ? info.categories[0] : "";
+        document.getElementById("bookDescription").value = info.description || "";
+
+        if (info.imageLinks && info.imageLinks.thumbnail) {
+          let imageUrl = info.imageLinks.thumbnail.replace("http://", "https://");
+          imageUrl = imageUrl.replace("zoom=1", "zoom=0");
+          await addImageUrlToEditing(imageUrl);
+        }
+        found = true;
+      } else {
+        const olRes = await fetch(`https://openlibrary.org/isbn/${cleanIsbn}.json`);
+        if (olRes.ok) {
+          const olData = await olRes.json();
+          document.getElementById("bookTitle").value = olData.title || "";
+          document.getElementById("bookIsbn").value = cleanIsbn;
+          
+          if (olData.authors && olData.authors.length > 0) {
+            const authorRes = await fetch(`https://openlibrary.org${olData.authors[0].key}.json`);
+            if (authorRes.ok) {
+              const authorData = await authorRes.json();
+              document.getElementById("bookAuthor").value = authorData.name || "";
+            }
+          }
+
+          const coverUrl = `https://covers.openlibrary.org/b/isbn/${cleanIsbn}-L.jpg`;
+          await addImageUrlToEditing(coverUrl);
+          found = true;
+        }
+      }
+
+      if (!found) {
+        alert("No book found for ISBN: " + cleanIsbn + ". You can fill in the details manually.");
+        document.getElementById("bookIsbn").value = cleanIsbn;
+      }
+    } catch (err) {
+      console.error("ISBN lookup error:", err);
+      alert("Error fetching book data. Please check your network connection.");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = originalBtnText;
+    }
+  }
+
+  async function addImageUrlToEditing(url) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return;
+      const blob = await response.blob();
+      if (blob.size < 1000) return;
+
+      const reader = new FileReader();
+      reader.onload = function(e) {
+        const img = new Image();
+        img.onload = function() {
+          const canvas = document.createElement("canvas");
+          canvas.width = 260;
+          canvas.height = 330;
+          const ctx = canvas.getContext("2d");
+          const scale = Math.min(canvas.width / img.width, canvas.height / img.height);
+          ctx.fillStyle = "#1e293b";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(
+            img,
+            (canvas.width - img.width * scale) / 2,
+            (canvas.height - img.height * scale) / 2,
+            img.width * scale,
+            img.height * scale
+          );
+          
+          const compressedDataUrl = canvas.toDataURL("image/jpeg", 0.75);
+          currentEditingImages.push(compressedDataUrl);
+          renderImageGalleryPreview();
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(blob);
+    } catch (e) {
+      console.error("Could not load cover image automatically:", e);
+    }
+  }
+
   // --- Image Cropping & Multi-Photo Workflow ---
   function handleImageSelection(e) {
     const file = e.target.files[0];
@@ -955,7 +1119,6 @@ const firebaseConfig = {
   function openCropModal() {
     const canvas = document.getElementById("cropCanvas");
     cropCanvasCtx = canvas.getContext("2d");
-    // Compact resolution keeps each photo ~25KB so you can store 20+ photos per book easily
     canvas.width = 260;
     canvas.height = 330;
     drawCropPreview();
@@ -1051,6 +1214,7 @@ const firebaseConfig = {
       document.getElementById("bookDescription").value = "";
       document.getElementById("bookCost").value = "0";
       document.getElementById("bookTerm").value = "for 2 weeks";
+      document.getElementById("manualIsbnInput").value = "";
     }
     renderImageGalleryPreview();
     document.getElementById("bookModal").classList.add("open");
@@ -1221,15 +1385,20 @@ const firebaseConfig = {
   function saveSettings(e) {
     e.preventDefault();
     state.settings.pin = document.getElementById("settingPin").value.trim() || "1984";
-    state.settings.formspreeUrl = document.getElementById("settingFormspree").value.trim();
+    state.settings.formspressUrl = document.getElementById("settingFormspree").value.trim();
     saveSettingsToCloud();
     closeModal("settingsModal");
     alert("Settings saved!");
   }
 
-  function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+  function closeModal(id) {
+    if (id === "bookModal") stopBarcodeScanner();
+    document.getElementById(id).classList.remove("open");
+  }
 
   initData();
 </script>
 </body>
 </html>
+
+```
